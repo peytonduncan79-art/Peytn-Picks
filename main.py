@@ -1,7 +1,6 @@
 import os, math, sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-import pandas as pd
 import requests
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -65,13 +64,30 @@ def fetch_market():
 
 def fetch_candles():
  raw=req('https://api.exchange.coinbase.com/products/BTC-USD/candles',{'granularity':900})
- f=pd.DataFrame(raw,columns=['time','low','high','open','close','volume']).sort_values('time').drop_duplicates('time'); f['time']=pd.to_datetime(f.time,unit='s',utc=True)
- for col in ['low','high','open','close','volume']:f[col]=pd.to_numeric(f[col],errors='coerce')
- return f.dropna().reset_index(drop=True)
+ rows=[]
+ for item in sorted(raw,key=lambda z:z[0]):
+  try:
+   ts=int(item[0]); close=float(item[4]); volume=float(item[5])
+   if math.isfinite(close) and math.isfinite(volume):
+    rows.append({'time':datetime.fromtimestamp(ts,timezone.utc).isoformat(),'close':close,'volume':volume})
+  except (TypeError,ValueError,IndexError,OverflowError):continue
+ return rows
+
+def ema(values,span):
+ alpha=2/(span+1); result=values[0]
+ for value in values[1:]:result=alpha*value+(1-alpha)*result
+ return result
 
 def analyze(f,m,live):
- x=f.copy(); x['ema9']=x.close.ewm(span=9,adjust=False).mean(); x['ema21']=x.close.ewm(span=21,adjust=False).mean(); delta=x.close.diff(); gain=delta.clip(lower=0).rolling(14).mean(); loss=(-delta.clip(upper=0)).rolling(14).mean(); x['rsi']=100-100/(1+gain/loss.replace(0,float('nan'))); x['vol_avg']=x.volume.rolling(20).mean(); last=x.iloc[-1]
- price=live if live is not None else float(last.close); ema9=float(last.ema9); ema21=float(last.ema21); rsi=float(last.rsi) if pd.notna(last.rsi) else 50.0; avg=float(last.vol_avg) if pd.notna(last.vol_avg) else 0.0; vr=float(last.volume/avg) if avg>0 else 1.0; momentum=((float(x.iloc[-1].close)/float(x.iloc[-2].close))-1)*100 if len(x)>1 else 0.0
+ closes=[r['close'] for r in f]; volumes=[r['volume'] for r in f]
+ ema9=ema(closes,9); ema21=ema(closes,21)
+ changes=[closes[i]-closes[i-1] for i in range(1,len(closes))]
+ recent=changes[-14:]; gains=[max(v,0) for v in recent]; losses=[max(-v,0) for v in recent]
+ avg_gain=sum(gains)/len(gains) if gains else 0.0; avg_loss=sum(losses)/len(losses) if losses else 0.0
+ rsi=100.0 if avg_loss==0 and avg_gain>0 else 50.0 if avg_loss==0 else 100-100/(1+avg_gain/avg_loss)
+ avg=sum(volumes[-20:])/len(volumes[-20:]) if volumes else 0.0
+ price=live if live is not None else closes[-1]; vr=volumes[-1]/avg if avg>0 else 1.0
+ momentum=((closes[-1]/closes[-2])-1)*100 if len(closes)>1 else 0.0
  bull=bear=0; readings=[]
  if ema9>ema21:bull+=1; readings.append({'name':'15m EMA trend','status':'Bullish','evidence':'EMA 9 is above EMA 21.'})
  elif ema9<ema21:bear+=1; readings.append({'name':'15m EMA trend','status':'Bearish','evidence':'EMA 9 is below EMA 21.'})
@@ -168,7 +184,7 @@ def market():
  try:
   ticker=req('https://api.exchange.coinbase.com/products/BTC-USD/ticker'); live=num(ticker.get('price')); m=fetch_market(); candles=fetch_candles()
   if len(candles)<30:raise RuntimeError('Not enough 15-minute Coinbase candles.')
-  result=analyze(candles,m,live); record(m,result); grade_pending(); result.update({k:m.get(k) for k in ('ticker','title','strike','yes_bid','yes_ask','no_bid','no_ask')}); result['candles']=[{'time':r.time.isoformat(),'close':float(r.close)} for r in candles.tail(48).itertuples()]; return result
+  result=analyze(candles,m,live); record(m,result); grade_pending(); result.update({k:m.get(k) for k in ('ticker','title','strike','yes_bid','yes_ask','no_bid','no_ask')}); result['candles']=[{'time':r['time'],'close':r['close']} for r in candles[-48:]]; return result
  except Exception as e:return {'error':str(e),'decision':'HOLD','readings':[]}
 @app.get('/history')
 def history():
