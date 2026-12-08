@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: peytn-picks-api
+    runtime: python
+    plan: starter
+    rootDir: api
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    disk:
+      name: peytn-picks-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PEYTNPICKS_DB
+        value: /var/data/peytn_picks.db
+
+  - type: web
+    name: peytn-picks-web
+    runtime: node
+    plan: starter
+    rootDir: web
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      - key: PEYTNPICKS_API_URL
+        value: https://peytn-picks-api.onrender.com
