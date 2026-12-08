@@ -12,7 +12,10 @@ DB=Path(os.getenv('PEYTNPICKS_DB',DATA/'peytn_picks.db'))
 BASES=['https://api.elections.kalshi.com/trade-api/v2','https://external-api.kalshi.com/trade-api/v2']
 HEADERS={'User-Agent':'PeytnPicks/5.0','Accept':'application/json'}
 app=FastAPI(title='PEYTN PICKS API',version='0.1.0')
-app.add_middleware(CORSMiddleware,allow_origins=['http://localhost:3000'],allow_credentials=True,allow_methods=['*'],allow_headers=['*'])
+app.add_middleware(CORSMiddleware,allow_origins=[
+    'http://localhost:3000',
+    'https://peytn-picks-web.onrender.com',
+],allow_credentials=True,allow_methods=['*'],allow_headers=['*'])
 
 def db():
  c=sqlite3.connect(DB,timeout=15); c.row_factory=sqlite3.Row; return c
